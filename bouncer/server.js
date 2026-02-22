@@ -65,15 +65,11 @@ async function syncFromRedis() {
 async function savePairingKey(key, userId) {
     pairingKeys[key] = userId;
     if (redis) await redis.hset('ryujin:pairing_keys', key, userId);
-    // Also save to disk as local backup (if disk exists)
-    saveJson(PAIRING_KEY_FILE, pairingKeys);
 }
 
 async function saveTelegramMapping(tgId, userId) {
     telegramMappings[tgId] = userId;
     if (redis) await redis.hset('ryujin:telegram_mappings', tgId, userId);
-    // Also save to disk as local backup (if disk exists)
-    saveJson(TELEGRAM_MAPPING_FILE, telegramMappings);
 }
 
 /**
