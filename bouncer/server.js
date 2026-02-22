@@ -28,7 +28,7 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 
 
-// Helper to load JSON files
+// Helper to load JSON files (Fallback only)
 function loadJson(file) {
     try {
         if (fs.existsSync(file)) {
@@ -38,15 +38,43 @@ function loadJson(file) {
     return {};
 }
 
-// Helper to save JSON files
-function saveJson(file, data) {
-    try {
-        fs.writeFileSync(file, JSON.stringify(data, null, 2));
-    } catch (e) { console.error(`Failed to save ${file}`, e); }
-}
-
+// Global cache for faster synchronous access where needed, 
+// but always backed by Redis for persistence.
 let pairingKeys = loadJson(PAIRING_KEY_FILE);
 let telegramMappings = loadJson(TELEGRAM_MAPPING_FILE);
+
+/**
+ * --- Phase 14: Redis-Backed Persistent Auth & Mappings ---
+ * Replaces disk-based JSON files for Render Free Tier compatibility.
+ */
+async function syncFromRedis() {
+    if (!redis) return;
+    try {
+        const keys = await redis.hgetall('ryujin:pairing_keys');
+        if (Object.keys(keys).length > 0) pairingKeys = keys;
+
+        const mappings = await redis.hgetall('ryujin:telegram_mappings');
+        if (Object.keys(mappings).length > 0) telegramMappings = mappings;
+
+        console.log(`[✓] Sync: ${Object.keys(pairingKeys).length} pairings, ${Object.keys(telegramMappings).length} mappings loaded from Redis.`);
+    } catch (e) {
+        console.error('[!] Redis Sync Failed:', e.message);
+    }
+}
+
+async function savePairingKey(key, userId) {
+    pairingKeys[key] = userId;
+    if (redis) await redis.hset('ryujin:pairing_keys', key, userId);
+    // Also save to disk as local backup (if disk exists)
+    saveJson(PAIRING_KEY_FILE, pairingKeys);
+}
+
+async function saveTelegramMapping(tgId, userId) {
+    telegramMappings[tgId] = userId;
+    if (redis) await redis.hset('ryujin:telegram_mappings', tgId, userId);
+    // Also save to disk as local backup (if disk exists)
+    saveJson(TELEGRAM_MAPPING_FILE, telegramMappings);
+}
 
 /**
  * Escapes characters that break Telegram's Markdown parsing.
@@ -105,7 +133,10 @@ const redisPub = REDIS_URL ? new Redis(REDIS_URL, { maxRetriesPerRequest: 3 }) :
 const redisSub = REDIS_URL ? new Redis(REDIS_URL, { maxRetriesPerRequest: 3 }) : null;
 if (redis) {
     redis.on('error', (e) => console.error('[!] Redis Error:', e.message));
-    redis.on('connect', () => console.log('[✓] Connected to Redis for Persistent Backlog & Scaling'));
+    redis.on('connect', async () => {
+        console.log('[✓] Connected to Redis for Persistent Backlog & Scaling');
+        await syncFromRedis(); // Initial hydration
+    });
 }
 
 // Attach Redis Adapter for horizontal multi-instance scaling
@@ -592,9 +623,8 @@ bot.onText(/\/pair_me/, async (msg) => {
     const crypto = require('crypto');
     const newKey = `ryu_${crypto.randomBytes(8).toString('hex')}`;
 
-    // Link this key to the requester's identity
-    pairingKeys[newKey] = userId;
-    saveJson(PAIRING_KEY_FILE, pairingKeys);
+    // Link this key to the requester's identity (Redis-backed, survives restarts)
+    await savePairingKey(newKey, userId);
 
     await bot.sendMessage(chatId, `🔑 **New Pairing Key Generated**\n\nAdd this to your Agent's \`.env.local\`:\n\n\`RYUJIN_PAIRING_KEY=${newKey}\`\n\nYour Agent will now be linked to this Telegram account!`, { parse_mode: 'Markdown' });
 });
@@ -632,9 +662,8 @@ app.post('/api/pair-device', async (req, res) => {
 
         if (!userId) throw new Error("Invalid user");
 
-        // Link the key
-        pairingKeys[pairingKey] = userId;
-        saveJson(PAIRING_KEY_FILE, pairingKeys);
+        // Link the key (Redis-backed, survives restarts)
+        await savePairingKey(pairingKey, userId);
 
         console.log(`[+] Persistent Key Linked: ${pairingKey.substring(0, 8)}... <-> ${userId}`);
         res.json({ success: true, userId });
@@ -658,9 +687,8 @@ app.post('/api/link-telegram', async (req, res) => {
 
         if (!userId) throw new Error("Invalid user");
 
-        // Link the telegram identity
-        telegramMappings[telegramId] = userId;
-        saveJson(TELEGRAM_MAPPING_FILE, telegramMappings);
+        // Link the telegram identity (Redis-backed, survives restarts)
+        await saveTelegramMapping(telegramId, userId);
 
         console.log(`[+] Telegram Linked: ${telegramId} <-> ${userId}`);
         res.json({ success: true, userId });

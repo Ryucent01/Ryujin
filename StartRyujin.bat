@@ -1,16 +1,23 @@
 @echo off
+title Ryujin Agent
 echo =========================================
-echo Ryujin Desktop Agent Initializer
+echo         Starting Ryujin Agent...
 echo =========================================
+echo.
 
-echo 🛠️ Cleaning up previous sessions...
-powershell -Command "Get-NetTCPConnection -LocalPort 4003 -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"
-taskkill /F /IM tsx.exe /T 2>nul
-taskkill /F /IM node.exe /T /FI "WINDOWTITLE eq Ryujin Bouncer Central Sync" 2>nul
+cd /d "%~dp0"
 
-echo 🚀 Starting the Background Bouncer Server...
-start "Ryujin Bouncer Central Sync" cmd /c "cd bouncer && node server.js"
+REM Install dependencies if needed
+if not exist "node_modules" (
+    echo [!] First run - Installing dependencies...
+    call npm install
+    echo.
+)
 
-echo Starting the Local Ryujin Agent...
+echo [+] Connecting to cloud Bouncer...
+echo [+] You can minimize this window.
+echo.
+
 npx tsx agent.ts
+
 pause
