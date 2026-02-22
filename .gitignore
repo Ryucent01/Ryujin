@@ -1,0 +1,54 @@
+# ===========================
+# SECRETS - Never commit these
+# ===========================
+.env.local
+.env
+bouncer/.env
+
+# ===========================
+# Dependencies
+# ===========================
+node_modules/
+bouncer/node_modules/
+
+# ===========================
+# Build outputs & binaries
+# ===========================
+dist/
+.next/
+out/
+*.exe
+*.node
+agent.js
+RyujinAgent.js
+build_agent.mjs
+
+# ===========================
+# Personal data & databases
+# ===========================
+personal_kb/
+*.sqlite
+*.sqlite3
+reminders.json
+reports/
+hardware_availability_list.csv
+
+# ===========================
+# Clerk & auth temp files
+# ===========================
+.clerk/
+
+# ===========================
+# Diagnostics & logs
+# ===========================
+_diagnostics/
+*.log
+bouncer/temp_media/
+bouncer/data/
+tsconfig.tsbuildinfo
+
+# ===========================
+# OS files
+# ===========================
+.DS_Store
+Thumbs.db
