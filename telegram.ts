@@ -93,116 +93,77 @@ try {
  * PHASE 7: Economic Intelligence - Local Router
  * Handles simple commands locally to save OpenAI tokens.
  */
-async function handleLocalCommands(chatId: number, text: string): Promise<boolean> {
-    const t = text.toLowerCase().trim();
-
-    // Command: Lock PC
-    if (t === "lock my pc" || t === "lock computer" || t === "/lock") {
-        exec("rundll32.exe user32.dll,LockWorkStation");
-        await bot.sendMessage(chatId, "🔐 *Ryujin Aegis:* PC successfully locked.", { parse_mode: "Markdown" });
-        return true;
+async function handleVolumeCommand(chatId: number, cmd: string): Promise<boolean> {
+    if (cmd === "up") {
+        exec('powershell -Command "(new-object -com wscript.shell).SendKeys([char]175)"');
+        await bot.sendMessage(chatId, "🔊 Volume Up");
+    } else if (cmd === "down") {
+        exec('powershell -Command "(new-object -com wscript.shell).SendKeys([char]174)"');
+        await bot.sendMessage(chatId, "🔉 Volume Down");
+    } else if (cmd === "mute") {
+        exec('powershell -Command "(new-object -com wscript.shell).SendKeys([char]173)"');
+        await bot.sendMessage(chatId, "🔇 Mute Toggled");
     }
+    return true;
+}
 
-    // Command: Volume Control
-    if (t.startsWith("/vol ") || t.startsWith("volume ")) {
-        const cmd = t.replace("/vol ", "").replace("volume ", "");
-        if (cmd === "up") {
-            exec('powershell -Command "(new-object -com wscript.shell).SendKeys([char]175)"');
-            await bot.sendMessage(chatId, "🔊 Volume Up");
-        } else if (cmd === "down") {
-            exec('powershell -Command "(new-object -com wscript.shell).SendKeys([char]174)"');
-            await bot.sendMessage(chatId, "🔉 Volume Down");
-        } else if (cmd === "mute") {
-            exec('powershell -Command "(new-object -com wscript.shell).SendKeys([char]173)"');
-            await bot.sendMessage(chatId, "🔇 Mute Toggled");
+async function handleAppLauncher(chatId: number, appName: string): Promise<boolean> {
+    const appExe = appName.toLowerCase().endsWith(".exe") ? appName : `${appName}.exe`;
+    const psDiscovery = `
+        $name = "${appName}";
+        $exe = "${appExe}";
+        $regPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$exe";
+        if (Test-Path $regPath) {
+            $path = (Get-ItemProperty $regPath).'(default)';
+            if ($path) { start "$path"; exit 0 }
         }
-        return true;
-    }
-
-    // Command: App Launcher (Smart Discovery)
-    if (t.startsWith("/app ") || t.startsWith("open ")) {
-        const appName = t.replace("/app ", "").replace("open ", "").trim();
-        const appExe = appName.toLowerCase().endsWith(".exe") ? appName : `${appName}.exe`;
-
-        // Complex PowerShell discovery: Check Registry App Paths, then Start Menu lnk files, then fall back to explorer
-        const psDiscovery = `
-            $name = "${appName}";
-            $exe = "${appExe}";
-            # 1. Check Registry App Paths
-            $regPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\$exe";
-            if (Test-Path $regPath) {
-                $path = (Get-ItemProperty $regPath).'(default)';
-                if ($path) { start "$path"; exit 0 }
-            }
-            # 2. Search Start Menu for Shortcuts
-            $shortcuts = Get-ChildItem -Path "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\*", "$env:AppData\\Microsoft\\Windows\\Start Menu\\Programs\\*" -Include "*$name*.lnk" -Recurse -ErrorAction SilentlyContinue;
-            if ($shortcuts) {
-                explorer $shortcuts[0].FullName;
-                exit 0;
-            }
-            # 3. Fallback to raw explorer (for things in PATH)
-            explorer "$name";
-        `;
-
-        await bot.sendMessage(chatId, `🔍 *Ryujin Aegis:* Searching for \`${appName}\`...`, { parse_mode: "Markdown" });
-        exec(`powershell -Command "${psDiscovery.replace(/\n/g, " ")}"`, (err) => {
-            if (err) {
-                bot.sendMessage(chatId, `❌ *Ryujin Aegis:* Could not find or launch \`${appName}\`. If it's a game, try opening the launcher first (e.g., /app "Riot Client").`, { parse_mode: "Markdown" });
-            }
-        });
-        return true;
-    }
-
-    // Command: System Vitals (Extended)
-    if (t === "/battery" || t === "battery status") {
-        try {
-            const { stdout } = await execAsync('powershell -Command "Get-CimInstance -ClassName Win32_Battery | Select-Object -Property EstimatedChargeRemaining, BatteryStatus"');
-            await bot.sendMessage(chatId, `🔋 *Battery Status:*\n\`\`\`\n${stdout.trim() || "Battery info not available (Desktop?)"}\n\`\`\``, { parse_mode: "Markdown" });
-        } catch (e) {
-            await bot.sendMessage(chatId, "🔋 Battery info not available.");
+        $shortcuts = Get-ChildItem -Path "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\*", "$env:AppData\\Microsoft\\Windows\\Start Menu\\Programs\\*" -Include "*$name*.lnk" -Recurse -ErrorAction SilentlyContinue;
+        if ($shortcuts) {
+            explorer $shortcuts[0].FullName;
+            exit 0;
         }
-        return true;
-    }
+        explorer "$name";
+    `;
 
-    if (t === "/disk" || t === "disk space") {
-        const { stdout } = await execAsync('powershell -Command "Get-PSDrive C | Select-Object @{Name=\'Free(GB)\';Expression={[math]::round($_.Free/1GB,2)}}, @{Name=\'Used(GB)\';Expression={[math]::round($_.Used/1GB,2)}}"');
-        await bot.sendMessage(chatId, `💽 *Disk Space (C:)*\n\`\`\`\n${stdout.trim()}\n\`\`\``, { parse_mode: "Markdown" });
-        return true;
-    }
-
-    // Command: System Pulse (Guardian Pulse)
-    if (t === "pulse check" || t === "system check" || t === "/pulse") {
-        const load = os.loadavg()[0];
-        const memUsed = (os.totalmem() - os.freemem()) / 1024 / 1024 / 1024;
-        const totalMem = os.totalmem() / 1024 / 1024 / 1024;
-        const uptime = Math.floor(os.uptime() / 3600);
-
-        await bot.sendMessage(chatId, `🐉 *Ryujin Sentinel Pulse*\n\n📈 *Status:* Healthy\n🖥️ *CPU Load:* ${load.toFixed(2)}\n🧠 *RAM:* ${memUsed.toFixed(2)}GB / ${totalMem.toFixed(2)}GB\n⏳ *Uptime:* ${uptime} hours\n✅ *Action:* No anomalies detected.`, { parse_mode: "Markdown" });
-        return true;
-    }
-
-    // Command: Screenshot (Native Zero-Token)
-    if (t === "/screenshot" || t === "screenshot" || t === "show me my screen") {
-        const scDir = path.resolve(process.cwd(), "reports");
-        if (!require("fs").existsSync(scDir)) require("fs").mkdirSync(scDir, { recursive: true });
-
-        const scPath = path.join(scDir, `screenshot_${Date.now()}.png`);
-        const psScript = `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $S = [System.Windows.Forms.SystemInformation]::VirtualScreen; $B = New-Object System.Drawing.Bitmap($S.Width, $S.Height); $G = [System.Drawing.Graphics]::FromImage($B); $G.CopyFromScreen($S.Left, $S.Top, 0, 0, $B.Size); $B.Save('${scPath}', [System.Drawing.Imaging.ImageFormat]::Png); $G.Dispose(); $B.Dispose();`;
-
-        try {
-            await bot.sendMessage(chatId, "📸 Capturing screen...");
-            await execAsync(`powershell -Command "${psScript}"`);
-            await bot.sendPhoto(chatId, scPath, { caption: "🖥️ *Ryujin Aegis:* Your current desktop view.", parse_mode: "Markdown" });
-            return true;
-        } catch (e: any) {
-            await bot.sendMessage(chatId, `❌ Screenshot failed: ${e.message}`);
-            return true;
+    await bot.sendMessage(chatId, `🔍 *Ryujin Aegis:* Searching for \`${appName}\`...`, { parse_mode: "Markdown" });
+    exec(`powershell -Command "${psDiscovery.replace(/\n/g, " ")}"`, (err) => {
+        if (err) {
+            bot.sendMessage(chatId, `❌ *Ryujin Aegis:* Could not find or launch \`${appName}\`. If it's a game, try opening the launcher first (e.g., /app "Riot Client").`, { parse_mode: "Markdown" });
         }
-    }
+    });
+    return true;
+}
 
-    // Command: Wake / Stay Awake
+async function handleSystemPulse(chatId: number): Promise<boolean> {
+    const load = os.loadavg()[0];
+    const memUsed = (os.totalmem() - os.freemem()) / 1024 / 1024 / 1024;
+    const totalMem = os.totalmem() / 1024 / 1024 / 1024;
+    const uptime = Math.floor(os.uptime() / 3600);
+
+    await bot.sendMessage(chatId, `🐉 *Ryujin Sentinel Pulse*\n\n📈 *Status:* Healthy\n🖥️ *CPU Load:* ${load.toFixed(2)}\n🧠 *RAM:* ${memUsed.toFixed(2)}GB / ${totalMem.toFixed(2)}GB\n⏳ *Uptime:* ${uptime} hours\n✅ *Action:* No anomalies detected.`, { parse_mode: "Markdown" });
+    return true;
+}
+
+async function handleScreenshotCapture(chatId: number): Promise<boolean> {
+    const scDir = path.resolve(process.cwd(), "reports");
+    if (!require("fs").existsSync(scDir)) require("fs").mkdirSync(scDir, { recursive: true });
+
+    const scPath = path.join(scDir, `screenshot_${Date.now()}.png`);
+    const psScript = `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $S = [System.Windows.Forms.SystemInformation]::VirtualScreen; $B = New-Object System.Drawing.Bitmap($S.Width, $S.Height); $G = [System.Drawing.Graphics]::FromImage($B); $G.CopyFromScreen($S.Left, $S.Top, 0, 0, $B.Size); $B.Save('${scPath}', [System.Drawing.Imaging.ImageFormat]::Png); $G.Dispose(); $B.Dispose();`;
+
+    try {
+        await bot.sendMessage(chatId, "📸 Capturing screen...");
+        await execAsync(`powershell -Command "${psScript}"`);
+        await bot.sendPhoto(chatId, scPath, { caption: "🖥️ *Ryujin Aegis:* Your current desktop view.", parse_mode: "Markdown" });
+        return true;
+    } catch (e: any) {
+        await bot.sendMessage(chatId, `❌ Screenshot failed: ${e.message}`);
+        return true;
+    }
+}
+
+async function handleWakeStayAwake(chatId: number, t: string): Promise<boolean> {
     if (t === "/wake" || t === "wake up") {
-        // Shakes mouse 1 pixel to wake monitor
         exec('powershell -Command "$p = [System.Windows.Forms.Cursor]::Position; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(($p.X + 1), ($p.Y + 1)); [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point($p.X, $p.Y);"');
         await bot.sendMessage(chatId, "👁️ *Ryujin Aegis:* System wake signal sent.");
         return true;
@@ -216,15 +177,15 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         } else {
             insomniaInterval = setInterval(() => {
                 exec('powershell -Command "$p = [System.Windows.Forms.Cursor]::Position; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(($p.X + 1), ($p.Y + 1)); [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point($p.X, $p.Y);"');
-            }, 60000); // Shake every 60 seconds
+            }, 60000);
             await bot.sendMessage(chatId, "☕ *Insomnia Mode:* ON. Ryujin will keep the PC awake.");
         }
         return true;
     }
+    return false;
+}
 
-    // --- AEGIS UTILITY PACK ---
-
-    // Command: File Delivery
+async function handleAegisUtility(chatId: number, t: string): Promise<boolean> {
     if (t.startsWith("/get ")) {
         const query = t.replace("/get ", "").trim();
         try {
@@ -242,7 +203,6 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: Task Manager (Kill)
     if (t.startsWith("/kill ")) {
         const proc = t.replace("/kill ", "").trim();
         try {
@@ -254,7 +214,6 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: Clipboard
     if (t === "/clip" || t === "remote clipboard") {
         try {
             const { stdout } = await execAsync('powershell -Command "Get-Clipboard"');
@@ -265,7 +224,6 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: Quick Note
     if (t.startsWith("/note ")) {
         const note = t.replace("/note ", "").trim();
         const notePath = path.join(PERSONAL_KB_PATH, "notes.md");
@@ -280,7 +238,6 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: Network Recon
     if (t === "/net" || t === "scan network") {
         try {
             await bot.sendMessage(chatId, "🌐 Scanning local network...");
@@ -292,7 +249,6 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: System Info
     if (t === "/sys" || t === "system info") {
         try {
             const { stdout } = await execAsync('powershell -Command "Get-ComputerInfo | Select-Object OsName, OsVersion, CsCaption | Format-List; ipconfig | findstr /R /C:IPv4"');
@@ -303,7 +259,6 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: Pure Shell
     if (t.startsWith("/run ")) {
         const cmd = t.replace("/run ", "").trim();
         try {
@@ -315,9 +270,10 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // --- THE RYUJIN PRESENCE (Theater) ---
+    return false;
+}
 
-    // Command: Voice Projection
+async function handlePresenceTheater(chatId: number, t: string): Promise<boolean> {
     if (t.startsWith("/say ")) {
         const phrase = t.replace("/say ", "").trim();
         const ps = `Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak([string]'${phrase.replace(/'/g, "''")}')`;
@@ -326,7 +282,6 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: Visual Popup
     if (t.startsWith("/popup ")) {
         const msg = t.replace("/popup ", "").trim();
         const ps = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('${msg.replace(/'/g, "''")}', 'Ryujin Presence')`;
@@ -335,7 +290,6 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: Web Projection
     if (t.startsWith("/browse ")) {
         let url = t.replace("/browse ", "").trim();
         if (!url.startsWith("http")) url = "https://" + url;
@@ -344,54 +298,106 @@ async function handleLocalCommands(chatId: number, text: string): Promise<boolea
         return true;
     }
 
-    // Command: Matrix Mode
     if (t === "/matrix") {
-        // cmd /v:on allows !random! to be expanded inside the loop for a real-time effect
         const matrixCmd = 'start "" cmd /v:on /c "color 02 & :loop & echo !random!!random!!random!!random!!random!!random!!random!!random! & goto loop"';
         exec(matrixCmd);
         await bot.sendMessage(chatId, "🎭 *Ryujin Presence:* Matrix Mode engaged. Look at your monitor!");
         return true;
     }
 
-    // Command: Guardian Eye (Snap)
-    if (t === "/snap" || t === "take a snap") {
-        const scDir = path.resolve(process.cwd(), "reports");
-        if (!require("fs").existsSync(scDir)) require("fs").mkdirSync(scDir, { recursive: true });
+    return false;
+}
 
-        const snapPath = path.join(scDir, `snap_${Date.now()}.jpg`);
-        try {
-            await bot.sendMessage(chatId, "👁️ Capturing Guardian Eye...");
-            const NodeWebcam = require("node-webcam");
-            const opts = {
-                width: 1280,
-                height: 720,
-                quality: 100,
-                delay: 0,
-                saveShots: true,
-                output: "jpeg",
-                device: false,
-                callbackReturn: "location",
-                verbose: false
-            };
+async function handleGuardianSnap(chatId: number): Promise<boolean> {
+    const scDir = path.resolve(process.cwd(), "reports");
+    if (!require("fs").existsSync(scDir)) require("fs").mkdirSync(scDir, { recursive: true });
 
-            const webcam = NodeWebcam.create(opts);
-            webcam.capture(snapPath.replace(".jpg", ""), async (err: any, data: any) => {
-                if (err) {
-                    console.error("Snap Error:", err);
-                    webcam.list(async (list: any) => {
-                        const devices = list && list.length > 0 ? list.join(", ") : "None detected";
-                        await bot.sendMessage(chatId, `❌ Snap failed: Camera not found or in use.\n📸 *Detected:* ${devices}\n💡 *Tip:* Ensure your webcam is connected and not being used by another app.`);
-                    });
-                } else {
-                    await bot.sendPhoto(chatId, snapPath, { caption: "👁️ *Guardian Eye:* Active monitoring capture.", parse_mode: "Markdown" });
-                }
-            });
-            return true;
-        } catch (e: any) {
-            await bot.sendMessage(chatId, `❌ Snap error: ${e.message}`);
-            return true;
-        }
+    const snapPath = path.join(scDir, `snap_${Date.now()}.jpg`);
+    try {
+        await bot.sendMessage(chatId, "👁️ Capturing Guardian Eye...");
+        const NodeWebcam = require("node-webcam");
+        const opts = {
+            width: 1280,
+            height: 720,
+            quality: 100,
+            delay: 0,
+            saveShots: true,
+            output: "jpeg",
+            device: false,
+            callbackReturn: "location",
+            verbose: false
+        };
+
+        const webcam = NodeWebcam.create(opts);
+        webcam.capture(snapPath.replace(".jpg", ""), async (err: any, data: any) => {
+            if (err) {
+                console.error("Snap Error:", err);
+                webcam.list(async (list: any) => {
+                    const devices = list && list.length > 0 ? list.join(", ") : "None detected";
+                    await bot.sendMessage(chatId, `❌ Snap failed: Camera not found or in use.\n📸 *Detected:* ${devices}\n💡 *Tip:* Ensure your webcam is connected and not being used by another app.`);
+                });
+            } else {
+                await bot.sendPhoto(chatId, snapPath, { caption: "👁️ *Guardian Eye:* Active monitoring capture.", parse_mode: "Markdown" });
+            }
+        });
+        return true;
+    } catch (e: any) {
+        await bot.sendMessage(chatId, `❌ Snap error: ${e.message}`);
+        return true;
     }
+}
+
+async function handleLocalCommands(chatId: number, text: string): Promise<boolean> {
+    const t = text.toLowerCase().trim();
+
+    if (t === "lock my pc" || t === "lock computer" || t === "/lock") {
+        exec("rundll32.exe user32.dll,LockWorkStation");
+        await bot.sendMessage(chatId, "🔐 *Ryujin Aegis:* PC successfully locked.", { parse_mode: "Markdown" });
+        return true;
+    }
+
+    if (t.startsWith("/vol ") || t.startsWith("volume ")) {
+        return handleVolumeCommand(chatId, t.replace("/vol ", "").replace("volume ", "").trim());
+    }
+
+    if (t.startsWith("/app ") || t.startsWith("open ")) {
+        return handleAppLauncher(chatId, t.replace("/app ", "").replace("open ", "").trim());
+    }
+
+    if (t === "/battery" || t === "battery status") {
+        try {
+            const { stdout } = await execAsync('powershell -Command "Get-CimInstance -ClassName Win32_Battery | Select-Object -Property EstimatedChargeRemaining, BatteryStatus"');
+            await bot.sendMessage(chatId, `🔋 *Battery Status:*\n\`\`\`\n${stdout.trim() || "Battery info not available (Desktop?)"}\n\`\`\``, { parse_mode: "Markdown" });
+        } catch (e) {
+            await bot.sendMessage(chatId, "🔋 Battery info not available.");
+        }
+        return true;
+    }
+
+    if (t === "/disk" || t === "disk space") {
+        const { stdout } = await execAsync('powershell -Command "Get-PSDrive C | Select-Object @{Name=\'Free(GB)\';Expression={[math]::round($_.Free/1GB,2)}}, @{Name=\'Used(GB)\';Expression={[math]::round($_.Used/1GB,2)}}"');
+        await bot.sendMessage(chatId, `💽 *Disk Space (C:)*\n\`\`\`\n${stdout.trim()}\n\`\`\``, { parse_mode: "Markdown" });
+        return true;
+    }
+
+    if (t === "pulse check" || t === "system check" || t === "/pulse") {
+        return handleSystemPulse(chatId);
+    }
+
+    if (t === "/screenshot" || t === "screenshot" || t === "show me my screen") {
+        return handleScreenshotCapture(chatId);
+    }
+
+    if (t === "/wake" || t === "wake up" || t === "/stayawake" || t === "stay awake") {
+        return handleWakeStayAwake(chatId, t);
+    }
+
+    if (t === "/snap" || t === "take a snap") {
+        return handleGuardianSnap(chatId);
+    }
+
+    if (await handleAegisUtility(chatId, t)) return true;
+    if (await handlePresenceTheater(chatId, t)) return true;
 
     return false;
 }

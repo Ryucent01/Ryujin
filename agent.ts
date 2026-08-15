@@ -953,55 +953,51 @@ async function processUserMessage(chatId: number, text: string, imageBuffer?: Ui
                                 console.log(`[TOOL START] fetchFile: ${filePath}`);
                                 try {
                                     // Helper for recursive search (Depth 2)
-                                    const findRecursive = async (dir: string, targetName: string, depth = 0): Promise<string[]> => {
-                                        if (depth > 2) return [];
-                                        let results: string[] = [];
-                                        try {
-                                            const entries = await fs.readdir(dir, { withFileTypes: true });
+async function findRecursiveHelper(dir: string, targetName: string, depth = 0): Promise<string[]> {
+    if (depth > 2) return [];
+    let results: string[] = [];
+    try {
+        const entries = await fs.readdir(dir, { withFileTypes: true });
 
-                                            // 1. Check for exact matches in this directory first
-                                            const exactMatches = entries.filter(e => e.name === targetName || e.name.toLowerCase() === targetName.toLowerCase());
-                                            if (exactMatches.length > 0) {
-                                                return exactMatches.map(e => path.join(dir, e.name));
-                                            }
+        const exactMatches = entries.filter(e => e.name === targetName || e.name.toLowerCase() === targetName.toLowerCase());
+        if (exactMatches.length > 0) {
+            return exactMatches.map(e => path.join(dir, e.name));
+        }
 
-                                            // 2. Check for partial matches and recurse
-                                            for (const entry of entries) {
-                                                const fullPath = path.join(dir, entry.name);
-                                                const searchNoExt = targetName.toLowerCase().replace(/\.[^/.]+$/, "");
-                                                const nameNoExt = entry.name.toLowerCase().replace(/\.[^/.]+$/, "");
+        for (const entry of entries) {
+            const fullPath = path.join(dir, entry.name);
+            const searchNoExt = targetName.toLowerCase().replace(/\.[^/.]+$/, "");
+            const nameNoExt = entry.name.toLowerCase().replace(/\.[^/.]+$/, "");
 
-                                                const isPartialMatch = entry.name.toLowerCase().startsWith(targetName.toLowerCase()) ||
-                                                    (searchNoExt.length > 3 && nameNoExt.includes(searchNoExt));
+            const isPartialMatch = entry.name.toLowerCase().startsWith(targetName.toLowerCase()) ||
+                (searchNoExt.length > 3 && nameNoExt.includes(searchNoExt));
 
-                                                if (isPartialMatch) {
-                                                    results.push(fullPath);
-                                                }
+            if (isPartialMatch) {
+                results.push(fullPath);
+            }
 
-                                                if (entry.isDirectory()) {
-                                                    // Only recurse if we haven't found an exact match at this level
-                                                    const subResults = await findRecursive(fullPath, targetName, depth + 1);
-                                                    results = results.concat(subResults);
-                                                }
-                                            }
-                                        } catch (e) { }
-                                        return results;
-                                    };
+            if (entry.isDirectory()) {
+                const subResults = await findRecursiveHelper(fullPath, targetName, depth + 1);
+                results = results.concat(subResults);
+            }
+        }
+    } catch (e) { }
+    return results;
+}
 
-                                    // Helper to zip a folder
-                                    const zipFolder = async (folderPath: string, outZipPath: string): Promise<void> => {
-                                        const archiver = require('archiver');
-                                        const output = require('fs').createWriteStream(outZipPath);
-                                        const archive = archiver('zip', { zlib: { level: 9 } });
+async function zipFolderHelper(folderPath: string, outZipPath: string): Promise<void> {
+    const archiver = require('archiver');
+    const output = require('fs').createWriteStream(outZipPath);
+    const archive = archiver('zip', { zlib: { level: 9 } });
 
-                                        return new Promise((resolve, reject) => {
-                                            output.on('close', resolve);
-                                            archive.on('error', reject);
-                                            archive.pipe(output);
-                                            archive.directory(folderPath, false);
-                                            archive.finalize();
-                                        });
-                                    };
+    return new Promise((resolve, reject) => {
+        output.on('close', resolve);
+        archive.on('error', reject);
+        archive.pipe(output);
+        archive.directory(folderPath, false);
+        archive.finalize();
+    });
+}
 
                                     // 1. Expansion: Handle ~ and common aliases
                                     let targetPath = filePath.replace(/^~/, os.homedir());
@@ -1043,7 +1039,7 @@ async function processUserMessage(chatId: number, text: string, imageBuffer?: Ui
                                         let matches: string[] = [];
                                         for (const dir of searchDirs) {
                                             console.log(`[FETCH] Searching: ${dir}`);
-                                            const dirMatches = await findRecursive(dir, fileName);
+                                            const dirMatches = await findRecursiveHelper(dir, fileName);
                                             if (dirMatches.length > 0) console.log(`[FETCH] Found ${dirMatches.length} matches in ${dir}`);
                                             matches = matches.concat(dirMatches);
                                         }
@@ -1075,7 +1071,7 @@ async function processUserMessage(chatId: number, text: string, imageBuffer?: Ui
                                         console.log(`[FETCH] ${finalPath} is a directory. Zipping for delivery...`);
                                         const zipName = `${path.basename(finalPath)}.zip`;
                                         pathToDeliver = path.join(os.tmpdir(), `ryujin_fetch_${Date.now()}_${zipName}`);
-                                        await zipFolder(finalPath, pathToDeliver);
+                                        await zipFolderHelper(finalPath, pathToDeliver);
                                         isTempZip = true;
                                     }
 

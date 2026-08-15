@@ -48,7 +48,16 @@ bouncer/data/
 tsconfig.tsbuildinfo
 
 # ===========================
+# Reports & Evaluation
+# ===========================
+repo_report*.csv
+repo_report*.json
+my-repo-report*.json
+coverage/
+
+# ===========================
 # OS files
 # ===========================
 .DS_Store
 Thumbs.db
+
